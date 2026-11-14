@@ -1,0 +1,329 @@
+\documentclass[11pt]{article}
+\usepackage[preprint]{acl}
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{inconsolata}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{balance}
+\usepackage{amssymb,tabularx}
+\title{A Lightweight Noise Filter for Distant Supervision\\
+\large Relation-Conditioned Context and Clean-Data Retention}
+\author{
+  Zijun Wu \quad Tianchen Xie \quad Tianluo Zhang\\
+  New York University\\
+  New York, USA\\
+  \texttt{\{zw4238, tx813, tz2668\}@nyu.edu}
+}
+\date{}
+\hypersetup{pdftitle={A Lightweight Noise Filter for Distant Supervision: Relation-Conditioned Context and Clean-Data Retention},pdfauthor={Zijun Wu, Tianchen Xie, Tianluo Zhang}}
+\begin{document}
+\maketitle
+\begin{abstract}
+
+Distant supervision can assign a relation to a sentence that merely mentions the two entities. We began with hand-tuned rules for cues such as entity order and relation keywords. Many clean and noisy examples received the same score. In sentence-grouped cross-validation on 4,241 examples, the hand-weighted filter retained 97.99\% of clean labels at a 90\% retention target but removed only 2.00\% of noisy labels. We therefore used logistic regression to estimate the rule weights from annotated examples. It removed 19.58\% of noisy labels at 90.94\% clean retention. Targeting 90\% noise removal, however, left only 18.53\% of clean labels. To distinguish phrases with similar rule features, we added local words and word pairs weighted by the candidate relation. At the original retention target, noise removal rose by 12.26 percentage points to 31.84\%, with 89.93\% clean retention. On 3,966 test examples from sentences absent from development, the full model kept 60 more clean labels and removed 84 more noisy ones than the rules-only model. The rules-only model detected more noise on a smaller, noise-enriched sample.
+
+\end{abstract}
+
+\section{Introduction}
+
+Suppose a knowledge base records that Maya works for Acme. Under distant supervision, the sentence \emph{Maya bought a laptop from Acme} can inherit an employment label because it mentions both entities \citep{mintz-etal-2009-distant}. The sentence describes a purchase and gives no evidence of employment. We ask whether a given sentence supports the relation assigned to its entity pair.
+
+We began by assigning weights to cues such as entity order and relation keywords, then adjusted those weights by hand. To learn how much each cue contributes across sentences, we fitted logistic regression to annotated examples. Learning the weights still leaves a question about the evidence supplied to the model. Two sentences can place the entities in the same order and at the same distance, yet the intervening words can distinguish a purchase from employment. We therefore extended the model to learn associations between local expressions and the proposed relation.
+
+Evaluating these changes requires a split that respects how the examples were constructed. One sentence can give rise to several entity-pair annotations. We keep them together in cross-validation so the filter is evaluated on sentences it has not seen during fitting. Using the same folds for all six filters, we ask how much noise each removes at a given level of clean-label retention. An incorrect no-relation (NA) label can also be noisy, so we include both NA and non-NA examples.
+
+\section{Related Work}
+\paragraph{Distant supervision and instance selection.}
+\citet{mintz-etal-2009-distant} use knowledge-base relations to supervise extraction from text. The distinction between a relation holding for two entities and that relation being expressed in a particular sentence motivates the latent mention-level decisions of \citet{riedel2010modeling}. Our filtering task similarly evaluates a supplied label for an individual sentence and entity pair.
+
+Selective attention aggregates evidence across sentences containing the same entity pair \citep{lin-etal-2016-neural}. ARNOR directs attention toward relation patterns and selects trustworthy instances \citep{jia-etal-2019-arnor}. We use its annotated corpus to study which words and linguistic cues support a label in an individual sentence.
+
+\paragraph{Additional supervision and structured knowledge.}
+\citet{beltagy-etal-2019-combining} combine distant and direct supervision to identify noisy labels. Our learned filters use direct judgments of label validity to fit their weights. The fixed rule baseline uses hand-assigned weights.
+
+CoType jointly represents entity mentions, relation mentions, features, and type labels using a partial-label objective \citep{ren2017cotype}. Knowledge-attention adds external lexical knowledge to neural relation extraction \citep{li-etal-2019-improving}. Our filters use the candidate relation to weight linguistic and lexical evidence.
+
+\paragraph{Data construction.}
+\citet{shah-etal-2022-enhanced} introduce state-change information when constructing distantly supervised data. We study labels already assigned to sentences and evaluate whether a filter can identify unsupported ones.
+
+\section{Method}
+\subsection{Linguistic rules and learned weights}
+
+We designed four cues for evidence that a sentence expresses a candidate relation and three penalties for cases in which that evidence can be misleading. They encode hypotheses about how writers express relations, which we first tested with hand-set weights.
+
+\paragraph{Distance and intervening text.}
+Two mentions in the same short phrase often participate in a single assertion. We measure the distance between their character midpoints as a fraction $d$ of sentence length and score proximity as $\max(0,1-1.3d)$. A second cue favors a short stretch of intervening text, where a single predicate can connect the mentions. In \emph{John was born in Paris}, the three intervening words give a span-length score of $1-3/20=0.85$. In \emph{John, who moved frequently in his youth, finally settled in Canada after traveling through Paris}, the 14 intervening tokens give $1-14/20=0.30$. The longer sentence mentions Paris only as a stop on John's travels. At 20 tokens the span-length score reaches zero. Appending a clause after Paris changes the normalized distance while leaving the intervening words intact.
+
+\paragraph{Relation words and argument order.}
+In \emph{Tim Cook, CEO of Apple, unveiled the new product}, the title \emph{CEO} supports a person--company relation, and \emph{of} helps link the title to Apple. For each relation, we check one list of cues anywhere in the sentence and another only between the mentions. The keyword score is the fraction of listed cues matched, with a weight of 1 for a whole-sentence cue and 0.5 for an intervening cue. The order rule favors common ways of expressing a directed relation. It scores \emph{Tim Cook at Apple} as 1 and \emph{Apple's Tim Cook} as 0.5, although both can convey affiliation. Relations with no preferred order receive 1 in either direction.
+
+\paragraph{Three penalties for possible noise.}
+The hand-weighted filter subtracts the following penalties from the support score.
+
+\noindent\textit{Uncertainty.} In \emph{John might have been born in Paris}, the word \emph{might} makes the birthplace claim tentative. Each distinct hedge on our list (e.g., \emph{might}, \emph{reportedly}) costs 0.05 wherever it occurs in the sentence, up to 0.25 in total.
+
+\noindent\textit{List clutter.} In \emph{Delegates arrived from Paris, Rome, Lima, and Oslo}, the cities occur close together because they belong to a list. The sentence asserts no relation between Paris and Rome. We count commas and semicolons across the sentence and deduct 0.04 for each after the first two, up to 0.20. The three commas in this example cost 0.04.
+
+\noindent\textit{Entity overlap.} Two spans can refer to parts of a single name, as when one annotation selects \emph{New York} and the other selects \emph{York} within it. Any overlap incurs a penalty of 0.15. For disjoint spans the penalty is 0.08 if their midpoints are fewer than five characters apart, and zero otherwise.
+
+\paragraph{Combining and learning the scores.}
+The hand-weighted filter assigns coefficients of 0.28 to distance, 0.18 to intervening length, 0.38 to keywords, and 0.16 to order. It adds a relation-specific offset and a bonus for selected words (e.g., 0.20 for \emph{born} with a birthplace label), then subtracts the three penalties. The offset sets a starting preference for the proposed label. For NA, the offset is $-0.25$ and the total is multiplied by 0.25. The final support score is clipped to $[0,1.5]$, with low values ranked first for removal.
+
+To test how much weight the annotated data assign to each cue, we fitted an L2-regularized logistic regression. For a sentence $s$, entity mentions $h,t$, and candidate relation $r$, let $x=(s,h,t,r)$ and $y=1$ denote an unsupported label. The feature vector $\phi(x)$ contains the four positive cues, the lexical bonus, the three penalty values, and an NA indicator. The learned baseline estimates
+\begin{equation}
+p_\theta(y=1\mid x)=\sigma\bigl(w^\top\phi(x)+b\bigr).
+\end{equation}
+In grouped cross-validation, the rules-only model removed 19.58\% of noise at 90.94\% clean retention. Removing 91.35\% of noise left only 18.53\% of clean labels (Table~\ref{tab:operating}). We examined which distinctions the rules missed.
+
+\subsection{Relation-conditioned local context}
+For the person--company relation, consider \emph{Maya runs Acme} and \emph{Maya sues Acme}. Only the first sentence describes Maya's role at the company. Yet our rules give the two sentences identical feature values. The entities occupy the same positions, and neither verb is on the keyword list. Adjusting the weights cannot distinguish the two. We therefore kept the words themselves and let their contribution depend on the proposed relation.
+
+Consider \emph{John was born in Paris} under two candidate labels. The phrase \emph{born in} supports Paris as John's place of birth. The same phrase provides no evidence about his place of death. The keyword rule in Section~3.1 already distinguishes these labels through hand-built lists. For example, \emph{born} matches a birthplace keyword and earns a fixed bonus of 0.20. Learning a weight for the aggregate keyword score still leaves the choice of keywords to the rule designer.
+
+The context model learns a shared weight for each word or adjacent word pair and an adjustment for its candidate relation. Table~\ref{tab:lexical-weights} shows how the two combine. For \emph{born in}, place of birth has its own adjustment, whereas place of death uses the shared weight alone. For \emph{family}, the shared weight is $-0.028$. The adjustment for place of death brings its contribution to $+0.026$, while the adjustment for residence brings it to $-0.047$. These sums raise and lower the log odds of a noisy label, respectively, with all other features held fixed.
+
+\begin{table}[!htb]
+\centering\small
+\setlength{\tabcolsep}{1.8pt}
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+ & & \multicolumn{3}{c}{Relation-specific adjustment}\\
+\cmidrule(l){3-5}
+Term & Shared & Birthplace & Place of death & Residence\\
+\midrule
+\emph{born in} & $+0.022$ & $+0.093$ & --- & $+0.013$\\
+\emph{died} & $+0.019$ & --- & $-0.031$ & ---\\
+\emph{family} & $-0.028$ & --- & $+0.054$ & $-0.019$\\
+\emph{in} & $-0.005$ & $+0.046$ & $-0.069$ & $+0.064$\\
+\emph{from} & $-0.011$ & --- & $-0.020$ & $-0.105$\\
+\bottomrule
+\end{tabular*}
+\caption{Selected coefficients for terms between the two mentions in the final model fitted on 4,241 development examples. A dash denotes zero adjustment.}
+\label{tab:lexical-weights}
+\end{table}
+
+We mask entity names with argument markers and record words and adjacent word pairs in two windows. The first covers the text between the mentions. The second also includes up to four tokens before the earlier mention and four after the later one. If the intervening text exceeds 40 tokens, we retain its first and last 20 with a gap marker. The model also includes the candidate label, the order of the arguments, and both shared and relation-specific weights for the rule features.
+
+\subsection{Retention-aware decisions}\label{sec:retention}
+We remove an annotation when its noise score reaches or exceeds the cutoff for its supplied label. We choose one cutoff for no-relation (NA) labels and another for all named relations. Setting a clean-retention target for each group prevents the more numerous NA examples from masking losses in the smaller group during threshold selection.
+
+Within each group $g$, we start with all annotations retained and lower the cutoff through the distinct validation scores. Annotations with tied scores are removed together. Let $\widehat{R}_{\rm clean,g}$ be the fraction of correctly labeled validation examples kept and $\widehat{R}_{\rm noise,g}$ the fraction of mislabeled ones removed. Our primary policy maximizes noise removal while retaining at least 90\% of the clean examples in each group. We select
+\begin{equation}
+\begin{aligned}
+ \tau_g^* &\in \arg\max_{\tau}\,\widehat{R}_{\rm noise,g}(\tau)\\[-1pt]
+ &\text{subject to }\widehat{R}_{\rm clean,g}(\tau)\geq0.90.
+\end{aligned}
+\end{equation}
+If two cutoffs remove the same amount of noise, we prefer the one that retains more clean labels. For the final test evaluation, we selected cutoffs of 0.659 for NA and 0.450 for named relations from development data (Section~\ref{sec:grouped-cv}). An annotation with a noise score of 0.55 would be kept in the first group and removed in the second.
+
+We also evaluate a stricter 95\% clean-retention target. A third policy sets a minimum of 90\% noise removal on validation data and retains as many clean labels as possible within that constraint. The rates achieved on held-out data can differ from the targets (Table~\ref{tab:operating}).
+
+\section{Experimental Setup}
+
+We use the ARNOR 2.0 corpus distributed by \citet{jia-etal-2019-arnor}. Its validity annotations indicate whether a sentence supports a supplied label. Table~\ref{tab:corpus} summarizes the examples available for training and evaluation.
+
+\begin{table*}[!t]\centering\small
+\begin{tabular}{@{}lrrrrr@{}}\toprule
+& & \multicolumn{2}{c}{Eligible} & \multicolumn{2}{c}{After excluding development sentences}\\
+\cmidrule(lr){3-4}\cmidrule(l){5-6}
+Split & Raw mentions & Annotations & Sentences & Annotations & Sentences\\\midrule
+Development & 4,567 & 4,241 & 1,495 & -- & --\\
+Test & 4,484 & 4,050 & 1,486 & 3,966 & 1,478\\
+Noise-focused test & 533 & 301 & 157 & 297 & 155\\
+\bottomrule\end{tabular}
+\caption{Eligible annotations include both clean and noisy labels. Sentence counts use normalized text.}\label{tab:corpus}
+
+\end{table*}
+
+
+
+We exclude mentions whose entity spans cannot be matched unambiguously to the text (326 development, 425 test, and 200 noise-focused mentions). We also exclude 9 duplicate test annotations and 26 duplicate noise-focused annotations, plus 4 unknown and 2 conflicting labels in the noise-focused sample. At inference, the filter abstains when the spans cannot be resolved.
+
+\subsection{Sentence-grouped cross-validation}\label{sec:grouped-cv}
+
+We split 4,241 development annotations into five outer folds shared by all six filters. Each split kept annotations from the same normalized sentence together (1,495 sentences in total) and approximately balanced the proportion of noisy labels across folds. In each round, one outer fold was reserved for evaluation. Figure~\ref{fig:first-outer-round} follows the first round from the initial split to evaluation.
+
+\begin{figure}[!ht]
+\centering
+\begingroup
+\setlength{\unitlength}{1pt}
+\setlength{\tabcolsep}{3pt}
+\renewcommand{\arraystretch}{0.96}
+\footnotesize
+% Downward connector from its lower endpoint, with an arrowhead.
+\newcommand{\folddown}[3]{%
+  \put(#1,#2){\makebox(0,0)[b]{\rule{0.4pt}{#3pt}}}%
+  \put(#1,#2){\makebox(0,0)[b]{\scalebox{1}[0.70]{$\downarrow$}}}}
+\begin{picture}(215,215)
+% The outer split. Only the training branch feeds inner selection.
+\put(0,200){\makebox(215,13){\bfseries 4,241 development annotations}}
+\put(107,200){\line(0,-1){5}}
+\put(69,195){\line(1,0){110}}
+\folddown{69}{186}{9}
+\folddown{179}{186}{9}
+\put(0,162){\color{black!7}\rule{138pt}{24pt}}
+\put(143,162){\color{black!7}\rule{72pt}{24pt}}
+\put(0,162){\makebox(138,24){\shortstack{\bfseries 3,407 annotations\\4 outer training folds}}}
+\put(143,162){\makebox(72,24){\shortstack{\bfseries 834 annotations\\1 held-out fold}}}
+% Inner rotation and selection on the outer training set.
+\folddown{69}{152}{10}
+\put(1,107){\framebox(136,45){\shortstack{\bfseries Inner folds A, B, C\\[1.5pt]
+  \begin{tabular}{@{}lccc@{}}Fit on & A+B & A+C & B+C\\Score & C & B & A\end{tabular}}}}
+\folddown{69}{97}{10}
+\put(1,50){\framebox(136,47){\shortstack{Pool held-out scores and labels\\Select $C=0.1$ by log loss\\Cutoffs for 90\% clean retention\\NA 0.630 \quad non-NA 0.390}}}
+\folddown{69}{42}{8}
+\put(0,30){\makebox(138,12){\bfseries Refit on all 3,407}}
+% Both branches first meet at evaluation.
+\folddown{69}{22}{8}
+\folddown{179}{22}{140}
+\put(0,0){\color{black!9}\rule{215pt}{22pt}}
+\put(0,0){\makebox(215,22){\shortstack{\bfseries Apply fixed cutoffs to 834 held-out scores\\Measure clean retention and noise removal}}}
+\end{picture}
+\endgroup
+\caption{First outer round for the context model. A, B, and C are the three sentence-grouped inner folds. In each rotation, a model fitted on two inner folds scores the third.}
+\label{fig:first-outer-round}
+\end{figure}
+
+\textit{Inner selection.} We repartitioned the other four folds into three inner folds. For each inverse regularization strength $C\in\{0.1,1,10\}$, we trained on two and scored the third in rotation, fitting the vocabulary and scaling on the training folds. Each annotation in the four folds received a prediction from a model trained on other sentences. We chose the $C$ with the lowest pooled log loss and used its scores and the known labels to select separate NA and non-NA cutoffs for each policy. The hand-weighted filter used its fixed scores on these same training annotations to select its cutoffs.
+
+\textit{Outer evaluation.} We refitted each learned model on the four outer training folds and applied that round's cutoffs to the fifth. In the first round, 3,407 annotations yielded context-model cutoffs of 0.630 (NA) and 0.390 (non-NA) at the 90\% retention target. The other 834 annotations were used for evaluation. Table~\ref{tab:dev} pools all five rounds, counting each annotation once.\footnote{The \href{https://github.com/JonathanWu04/interpretable-relation-denoising}{project repository} provides code, trained models, predictions, and contributor roles.}
+
+\textit{Final test evaluation.} We repeated three-fold tuning on all development annotations. The pooled predictions for the newly selected $C$ yielded the final context-model cutoffs of 0.659 and 0.450 in Section~\ref{sec:retention}. We refitted on all 4,241 annotations and applied the frozen cutoffs to the test data (Table~\ref{tab:diagnostic}). We treat this test as diagnostic because the split had also been examined in earlier work.
+
+\subsection{Model comparison and evaluation metrics}
+
+We compared the full context model with the rules-only logistic baseline using pooled outer-fold predictions. Our selection rule favored the full model if it removed more noise at the 90\% retention target, lost at most two percentage points of overall clean retention relative to the baseline, and retained at least 88\% of clean labels in each of the NA and non-NA groups. The full model met all three conditions before test evaluation.
+
+Noise recall is the share of noisy examples removed, and clean retention is the share of correctly labeled examples kept. Purity is the fraction of retained examples that are clean. Noise-detection F1 combines recall with the fraction of removed examples that are noisy. The area under the receiver operating characteristic curve (AUC) evaluates the ranking across thresholds. For paired 95\% intervals, we resampled sentences with replacement 1,000 times, carrying all their annotations and both filters' outer-fold predictions together. We report the 2.5th and 97.5th percentiles of the differences.
+
+\section{Results}
+\subsection{From hand-weighted rules to learned filters}
+
+Table~\ref{tab:dev} pools predictions from the five held-out development folds. Keeping every example would give a purity of 75.19\%, the proportion of clean labels in the development set.
+
+\begin{table}[!htbp]\centering\small
+\setlength{\tabcolsep}{1.8pt}\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrrr@{}}\toprule
+Model & \shortstack[r]{Clean\\retained} & \shortstack[r]{Noise\\removed} & Purity & AUC\\\midrule
+Hand-weighted rules & 97.99 & 2.00 & 75.19 & 0.550\\
+Rules only & 90.94 & 19.58 & 77.42 & 0.643\\
+Relation label only & 97.02 & 12.55 & 77.08 & 0.562\\
+Rules + relation & 90.22 & 27.85 & 79.13 & 0.681\\
+Context + relation & 89.97 & 31.75 & 79.98 & 0.743\\
+Rules + context & 89.93 & 31.84 & 80.00 & 0.745\\
+\bottomrule\end{tabular*}
+\caption{Held-out development results at a target of 90\% clean retention. All values except AUC are percentages.}\label{tab:dev}
+\end{table}
+
+At the 90\% clean-retention target, the hand-weighted score retained 97.99\% of clean labels and removed 2.00\% of noisy ones. Many examples share a score, especially among NA labels. Removing the next group of tied examples would exceed the allowed loss of clean labels. Learning the rule weights raised noise removal to 19.58\%, with 90.94\% clean retention. We refer to this logistic baseline as \emph{Rules only} in the tables.
+
+Adding relation-conditioned context raised noise removal to 31.84\% while retaining 89.93\% of clean labels. Compared with the rules-only logistic model, the gain in noise removal was 12.26 percentage points (95\% paired bootstrap interval, +8.72 to +15.94). The clean-retention difference was $-1.00$ point (95\% interval, $-3.01$ to $+1.14$).
+
+\subsection{Ablation Analysis}
+
+Learning the rule weights raises development AUC from 0.550 to 0.643 (Table~\ref{tab:dev}). The relation-label baseline scores examples using only the proposed label (AUC 0.562). Allowing the model to weight each rule by relation as well as learn a baseline for each label (\emph{Rules + relation}) raises AUC to 0.681.
+
+Adding local words, word pairs, and entity order to this last model raises AUC to 0.745 and noise recall by 3.99 percentage points (95\% paired interval, $+0.91$ to $+7.26$). Conversely, \emph{Context + relation} retains the label, the shared and relation-specific word features, and entity order, but omits the eight hand-designed rule features. With those features restored, the full model detected a net total of one more noisy label (335 versus 334 of 1,052). The paired 95\% interval for this recall difference spans $-1.25$ to $+1.57$ points.
+
+\subsection{Results on the Main Test Sample}
+
+Table~\ref{tab:diagnostic} excludes 84 otherwise eligible mentions from sentences that also occur in development. The remaining 3,966 examples include 2,987 clean labels and 979 noisy labels.
+
+\begin{table}[!htbp]\centering\small
+\setlength{\tabcolsep}{1.8pt}\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrrr@{}}\toprule
+Model & \shortstack[r]{Clean\\retained} & \shortstack[r]{Noise\\removed} & Purity & AUC\\\midrule
+Hand-weighted rules & 97.09 & 2.04 & 75.15 & 0.553\\
+Rules only & 90.36 & 21.86 & 77.92 & 0.661\\
+Relation label only & 99.90 & 2.25 & 75.72 & 0.559\\
+Rules + relation & 90.93 & 24.72 & 78.66 & 0.708\\
+Context + relation & 91.80 & 32.18 & 80.50 & 0.758\\
+Rules + context & 92.37 & 30.44 & 80.20 & 0.761\\
+\bottomrule\end{tabular*}
+\caption{Main test results at a target of 90\% clean retention, excluding sentences seen in development.}\label{tab:diagnostic}
+\end{table}
+
+The full model retains 2,759 clean examples and removes 298 noisy examples. The rules-only model retains 2,699 clean examples and removes 214 noisy ones. The full model therefore keeps 60 more clean examples while removing 84 more noisy ones.
+
+\begin{table*}[!t]\centering\small
+\begin{tabular}{@{}llrrrr@{}}\toprule
+& & \multicolumn{2}{c}{Development (out-of-fold)} & \multicolumn{2}{c}{Main test}\\
+\cmidrule(lr){3-4}\cmidrule(l){5-6}
+Validation target & Model & Clean retained & Noise removed & Clean retained & Noise removed\\\midrule
+Remove 90\% of noise & Rules only & 18.53 & 91.35 & 26.55 & 88.97\\
+ & Rules + context & 42.14 & 88.88 & 38.13 & 91.52\\
+\addlinespace[2pt]
+Retain 90\% of clean & Rules only & 90.94 & 19.58 & 90.36 & 21.86\\
+ & Rules + context & 89.93 & 31.84 & 92.37 & 30.44\\
+\addlinespace[2pt]
+Retain 95\% of clean & Rules only & 95.33 & 12.26 & 95.15 & 11.44\\
+ & Rules + context & 94.76 & 21.48 & 96.02 & 16.34\\
+\bottomrule\end{tabular}
+\caption{Percentage of clean labels retained and noisy labels removed. Thresholds for each target were selected on development data.}\label{tab:operating}
+\end{table*}
+
+\subsection{Retention and Operating Points}
+
+Table~\ref{tab:operating} compares both models at three validation targets. When thresholds are chosen to remove 90\% of noisy labels, the rules-only and context models retain only 26.55\% and 38.13\% of clean test examples, respectively. Raising the clean-retention target from 90\% to 95\% increases the context model's measured clean retention on the main test sample from 92.37\% to 96.02\%, while the share of noisy labels removed falls from 30.44\% to 16.34\%.
+
+\subsection{Robustness and Failure Analysis}
+
+Starting with the main test sample, we further excluded unordered pairs of entity names seen together in development. On the remaining 2,735 test examples, the context model retains 94.04\% of clean labels and removes 32.87\% of noise. The rules-only model retains 90.40\% and removes 18.22\%. On the main test sample, the full model detects 57 more noisy non-NA labels and 27 more noisy NA labels than the rules-only model (Table~\ref{tab:subgroups}). Of that net gain of 57, 52 come from the \emph{place lived} relation. The full model detects 64 of 73 noisy labels, versus 12 for rules only. It also retains just 40 of the 106 clean labels for this relation, compared with 87 for rules only. A retention target pooled across named relations can mask losses within a single relation.
+
+\begin{table}[!htbp]\centering\small
+\setlength{\tabcolsep}{1.8pt}\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}llrr@{}}\toprule
+\shortstack[l]{Test\\subgroup} & Model & \shortstack[r]{Clean\\retained} & \shortstack[r]{Noise\\removed}\\\midrule
+NA & Rules only & 90.70 & 24.73\\
+NA & Rules + context & 93.19 & 28.36\\
+non-NA & Rules only & 89.31 & 12.77\\
+non-NA & Rules + context & 89.85 & 37.02\\
+\bottomrule\end{tabular*}
+\caption{Clean retention and noise removal on the main test sample, by candidate label.}\label{tab:subgroups}
+\end{table}
+
+The noise-focused sample contains 183 noisy labels among 297 examples, compared with 979 among 3,966 on the main test (Table~\ref{tab:noise}).
+
+\begin{table}[!htbp]\centering\small
+\setlength{\tabcolsep}{1.8pt}\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrrr@{}}\toprule
+Model & \shortstack[r]{Clean\\retained} & \shortstack[r]{Noise\\removed} & \shortstack[r]{Noise\\F1} & AUC\\\midrule
+Hand-weighted rules & 91.23 & 39.34 & 54.34 & 0.494\\
+Rules only & 88.60 & 41.53 & 55.88 & 0.788\\
+Context + relation & 90.35 & 36.07 & 50.77 & 0.654\\
+Rules + context & 91.23 & 33.88 & 48.63 & 0.664\\
+\bottomrule\end{tabular*}
+\caption{Noise-focused sample at a target of 90\% clean retention.}\label{tab:noise}
+\end{table}
+
+The rules-only model removes 41.53\% of noisy labels on this sample and the full model removes 33.88\%. Among noisy non-NA labels on the main test, the full model detects 87 of 235 versus 30 for rules only. Here it detects 62 of 182 versus 75. The ordering thus reverses even after restricting both samples to named relations.
+
+\subsection{Computational Footprint}
+
+\begin{table}[!htbp]\centering\small
+\begin{tabular}{@{}lrr@{}}\toprule
+Model & Seconds & Model size (bytes)\\\midrule
+Rules only & 0.154 & 1,042\\
+Rules + context & 0.255 & 4,093,035\\
+\bottomrule\end{tabular}
+\caption{Time to score 4,050 examples on a CPU and size of the saved model.}\label{tab:cpu}
+\end{table}
+
+We timed feature extraction, scoring, and thresholding on all 4,050 eligible test annotations before removing sentence overlap. Table~\ref{tab:cpu} reports the median of four single-threaded CPU runs after one warm-up, excluding file access. Model size is the size of the exported parameter file.
+
+\section{Discussion and Limitations}
+
+Learning weights improved the ranking of examples scored with the original linguistic cues. Once the model had access to the candidate relation, local words, word pairs, and entity order, adding the hand-designed rule features produced little further change in development noise recall. On the main test sample, the context model also preserved more clean labels while detecting more noise. The smaller noise-focused sample favored the rules-only logistic model, suggesting that the choice of features depends on which errors the filter will encounter.
+
+Rare relations have few labeled examples, and reliable entity boundaries are required for filtering. Both factors limit how well these estimates describe ambiguous or infrequent cases. An independently annotated sample would help establish how well the decision thresholds transfer to new text.
+
+A separate question is whether filtering improves a downstream relation extractor. This could be tested by training the same extractor on the full data, the filtered data, and a random subset matched to the filtered sample size. The matched random subset controls for training set size.
+
+\clearpage
+\section{Conclusion}
+Learning the weights of hand-designed rules improved their ability to identify unsupported labels. In sentence-grouped evaluation, a logistic model that also used relation-conditioned words and word pairs detected more noise at comparable clean retention. The same model retained more clean labels and removed more noise on the main test sample, while the rules-only logistic model detected more noise on the smaller noise-focused sample.
+
+\balance
+\bibliography{references}
+\end{document}
